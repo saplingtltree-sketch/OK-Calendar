@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>OK Promotion Calendar - Pro Mobile</title>
+    
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-database-compat.js"></script>
+
+    <style>
+        :root {
+            --primary-color: #0f172a;
+            --bg-color: #f8fafc;
+            --border-color: #e2e8f0;
+            --day-width: 180px; 
+            --day-height: 200px;
+            --yahei: "Segoe UI", "Microsoft YaHei", sans-serif;
+            --focus-blue: #2563eb;
+            --sync-green: #10b981;
+        }
+
+        body { font-family: var(--yahei); background-color: var(--bg-color); margin: 0; padding: 20px; color: #1e293b; }
+        
+        /* 同步狀態 */
+        .sync-wrapper {
+            position: fixed; top: 15px; right: 15px; 
+            display: flex; align-items: center; gap: 8px;
+            background: white; padding: 4px 12px; border-radius: 50px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1); z-index: 1000;
+        }
+        .sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sync-green); }
+        .sync-status-text { font-size: 10px; font-weight: 800; color: #64748b; }
+        .breathing { animation: breathe 1.5s infinite ease-in-out; }
+        @keyframes breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.3); opacity: 0.5; } }
+
+        /* Header */
+        header { display: flex; flex-direction: column; align-items: center; margin-bottom: 25px; }
+        .editable-title { font-size: 1.6rem; font-weight: 800; border-bottom: 3px solid #000; padding: 5px 10px; margin-bottom: 10px; outline: none; text-align: center; }
+        .nav-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 15px; background: white; padding: 6px 15px; border-radius: 50px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        .nav-btn { background: #fff; border: 1px solid #e2e8f0; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-weight: bold; }
+        .current-view-label { font-weight: 800; font-size: 0.95rem; min-width: 220px; text-align: center; }
+        .desktop-add-btn { padding: 10px 25px; background: #000; color: white; border: none; border-radius: 50px; cursor: pointer; font-weight: 800; }
+
+        /* 日曆結構 */
+        .calendar-wrapper { display: flex; gap: 40px; justify-content: center; }
+        .month-card { background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: 1px solid var(--border-color); }
+        .month-name { font-size: 1.2rem; font-weight: 900; padding: 12px 20px; border-bottom: 1px solid var(--border-color); background: #fff; }
+        .days-grid { display: grid; grid-template-columns: repeat(7, var(--day-width)); }
+        .day-label { font-weight: 900; font-size: 0.8rem; padding: 8px 0; text-align: center; border-bottom: 1px solid var(--border-color); background: #fdfdfd; }
+        
+        .day { 
+            width: var(--day-width); height: var(--day-height); position: relative; 
+            border-right: 1px solid var(--border-color); border-bottom: 1px solid var(--border-color); 
+            background-color: #fff; display: flex; flex-direction: column; box-sizing: border-box; transition: background 0.2s;
+        }
+        .day:nth-child(7n) { border-right: none; }
+        .other-month { background-color: #f9fafb !important; color: #cbd5e1 !important; }
+        .day.focused-cell { box-shadow: inset 0 0 0 3px var(--focus-blue); z-index: 10; background-color: #f0f9ff !important; }
+        .day-number { padding: 6px 10px; text-align: right; font-weight: 700; font-size: 0.9rem; z-index: 2; }
+        
+        /* 備註與進度條 */
+        .day-note-box { 
+            position: absolute; bottom: 6px; left: 6px; right: 6px; 
+            min-height: 30px; max-height: 80px; padding: 4px 8px; 
+            font-size: 11px; font-weight: 700; border-radius: 4px; 
+            z-index: 20; overflow-y: auto; white-space: pre-wrap; line-height: 1.3; cursor: grab;
+        }
+        .day-events-zone { flex-grow: 1; display: flex; flex-direction: column; gap: 2px; padding: 0 2px; z-index: 5; }
+        .task-bar { height: 18px; line-height: 18px; font-size: 10px; font-weight: 800; text-align: center; border-radius: 3px; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 5px; }
+
+        /* 備註提示點 (僅手機端顯示) */
+        .note-dot { display: none; width: 6px; height: 6px; border-radius: 50%; position: absolute; bottom: 5px; right: 5px; background: var(--focus-blue); }
+
+        /* 懸浮按鈕 (手機端) */
+        .fab { display: none; position: fixed; bottom: 25px; right: 25px; width: 56px; height: 56px; border-radius: 50%; background: #000; color: #fff; border: none; box-shadow: 0 4px 15px rgba(0,0,0,0.3); z-index: 1000; font-size: 24px; align-items: center; justify-content: center; cursor: pointer; }
+        .mobile-edit-btn { display: none; position: fixed; bottom: 95px; right: 25px; background: var(--focus-blue); color: #fff; padding: 10px 20px; border-radius: 50px; z-index: 1000; font-weight: 800; font-size: 14px; box-shadow: 0 4px 10px rgba(0,0,0,0.2); border: none; }
+
+        /* 手機版適配 (RWD) */
+        @media (max-width: 768px) {
+            body { padding: 10px; padding-bottom: 100px; }
+            .desktop-add-btn { display: none; }
+            .fab { display: flex; }
+            .calendar-wrapper { flex-direction: column; gap: 20px; align-items: center; }
+            .days-grid { grid-template-columns: repeat(7, 13vw); } /* 寬度自動適配螢幕 */
+            .day { width: 13vw; height: 80px; } /* Scheme B: 較矮的格子 */
+            .day-number { font-size: 0.75rem; padding: 4px; }
+            .day-note-box { display: none; } /* 手機端隱藏詳細備註框 */
+            .note-dot { display: block; } /* 顯示提示點 */
+            .task-bar { height: 6px; font-size: 0; margin-bottom: 1px; border-radius: 1px; } /* 顯示為色塊，隱藏文字以維持整潔 */
+            .month-card { width: 95vw; }
+            .nav-controls { width: 90%; justify-content: space-between; }
+            .current-view-label { font-size: 0.8rem; min-width: 160px; }
+            .modal { width: 90% !important; left: 5% !important; transform: translate(0, -50%) !important; }
+        }
+
+        /* Modal */
+        .overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.3); backdrop-filter: blur(2px); z-index: 2000; }
+        .modal { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; padding: 20px; border-radius: 16px; z-index: 2001; width: 450px; box-shadow: 0 25px 50px rgba(0,0,0,0.2); }
+        .section-title { font-weight: 800; font-size: 11px; color: #64748b; margin-bottom: 5px; display: block; }
+    </style>
+</head>
+<body>
+
+<div class="sync-wrapper">
+    <div class="sync-dot" id="syncDot"></div>
+    <div class="sync-status-text" id="syncText">已就緒</div>
+</div>
+
+<header>
+    <h1 class="editable-title" id="mainTitle" contenteditable="true" onblur="syncToCloud()">OK Promotion Calendar</h1>
+    <div class="nav-controls">
+        <button class="nav-btn" onclick="changeYear(-1)">«</button>
+        <button class="nav-btn" onclick="moveMonth(-1)">‹</button>
+        <div class="current-view-label" id="viewLabel"></div>
+        <button class="nav-btn" onclick="moveMonth(1)">›</button>
+        <button class="nav-btn" onclick="changeYear(1)">»</button>
+    </div>
+    <button class="desktop-add-btn" onclick="openProjectModal()">+ 新增項目</button>
+</header>
+
+<div class="calendar-wrapper" id="calendarContainer"></div>
+
+<button class="fab" onclick="openProjectModal()">+</button>
+<button class="mobile-edit-btn" id="mobileEditBtn" onclick="handleMobileEdit()">📝 編輯日期</button>
+
+<div class="overlay" id="overlay" onclick="closeAllModals()"></div>
+
+<div class="modal" id="dayModal">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <h3 id="displayDate" style="margin:0; font-size: 1rem;">編輯格子</h3>
+        <button style="color:#ef4444; background:none; border:none; cursor:pointer; font-weight:bold;" onclick="resetDaySettings()">🗑️ 重置</button>
+    </div>
+    <textarea id="dayNoteText" rows="4" style="width:100%; border:1px solid #e2e8f0; border-radius:8px; padding:10px; box-sizing:border-box; font-size: 14px;" placeholder="輸入備註..."></textarea>
+    <div style="display:flex; gap:10px; margin-top:20px;">
+        <button onclick="closeAllModals()" style="flex:1; padding:12px; border-radius:8px; border:1px solid #ddd; cursor:pointer;">取消</button>
+        <button onclick="saveDayNote()" style="flex:1; padding:12px; border-radius:8px; border:none; background:#000; color:#fff; cursor:pointer; font-weight:bold;">儲存</button>
+    </div>
+</div>
+
+<div class="modal" id="projectModal">
+    <h3 style="margin:0 0 15px 0;">項目設定</h3>
+    <input type="hidden" id="editProjectId">
+    <div style="margin-bottom:12px;"><label class="section-title">活動名稱</label><input type="text" id="pTitle" style="width:100%; padding:10px; border:1px solid #ddd; border-radius:6px;"></div>
+    <div style="margin-bottom:12px;"><label class="section-title">日期範圍</label><div style="display:flex; gap:5px;"><input type="date" id="pStart" style="flex:1; padding:8px;"><input type="date" id="pEnd" style="flex:1; padding:8px;"></div></div>
+    <div style="display:flex; gap:10px; margin-top:15px;">
+        <button onclick="saveProject()" style="flex:1; padding:12px; background:#000; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:bold;">儲存</button>
+        <button id="delBtn" onclick="deleteProject()" style="padding:12px; background:#fee2e2; color:#ef4444; border:none; border-radius:8px; cursor:pointer; font-weight:bold;">刪除</button>
+    </div>
+</div>
+
+<script>
+    // Firebase 配置 (同前)
+    const firebaseConfig = {
+        apiKey: "AIzaSyCE9vet70gwa-2gATtNa_lAuWmrfrP2pUw",
+        authDomain: "ok-calendar-88b0e.firebaseapp.com",
+        databaseURL: "https://ok-calendar-88b0e-default-rtdb.firebaseio.com",
+        projectId: "ok-calendar-88b0e",
+        storageBucket: "ok-calendar-88b0e.firebasestorage.app",
+        messagingSenderId: "640147572574",
+        appId: "1:640147572574:web:42e0ee2d2e881b40bab1cf"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    let currentYear = new Date().getFullYear(), currentMonth = new Date().getMonth(); 
+    let projects = [], daySettings = {}, selectedDate = null;
+
+    db.ref('calendarData').on('value', (s) => {
+        const d = s.val();
+        if (d) {
+            projects = d.projects || [];
+            daySettings = d.daySettings || {};
+            if(d.title) document.getElementById('mainTitle').innerText = d.title;
+            renderCalendar();
+            setSyncStatus('idle');
+        }
+    });
+
+    function setSyncStatus(status) {
+        const dot = document.getElementById('syncDot');
+        const text = document.getElementById('syncText');
+        if (status === 'syncing') { dot.style.background = '#3b82f6'; dot.classList.add('breathing'); text.innerText = '同步中'; } 
+        else { dot.style.background = '#10b981'; dot.classList.remove('breathing'); text.innerText = '已同步'; }
+    }
+
+    function syncToCloud() {
+        setSyncStatus('syncing');
+        db.ref('calendarData').update({ projects, daySettings, title: document.getElementById('mainTitle').innerText }).then(() => setSyncStatus('idle'));
+    }
+
+    function renderCalendar() {
+        const container = document.getElementById('calendarContainer');
+        container.innerHTML = '';
+        const mNames = ["01月", "02月", "03月", "04月", "05月", "06月", "07月", "08月", "09月", "10月", "11月", "12月"];
+        
+        let startM = currentMonth, startY = currentYear;
+        let endM = currentMonth + 1, endY = currentYear;
+        if(endM > 11) { endM = 0; endY++; }
+        document.getElementById('viewLabel').innerText = `${startY}年 ${mNames[startM]} - ${endY}年 ${mNames[endM]}`;
+
+        for(let i=0; i<2; i++) {
+            let m = currentMonth + i, y = currentYear;
+            if(m > 11) { m -= 12; y++; }
+            const card = document.createElement('div'); card.className = 'month-card';
+            card.innerHTML = `<div class="month-name">${y}年 ${mNames[m]}</div>`;
+            const grid = document.createElement('div'); grid.className = 'days-grid';
+            ["日", "一", "二", "三", "四", "五", "六"].forEach(d => grid.innerHTML += `<div class="day-label">${d}</div>`);
+            
+            const firstDayIndex = new Date(y, m, 1).getDay();
+            const lastDate = new Date(y, m + 1, 0).getDate();
+            const prevMonthLastDate = new Date(y, m, 0).getDate();
+            
+            for(let j = firstDayIndex-1; j >= 0; j--) grid.appendChild(createDayEl(prevMonthLastDate-j, true));
+            for(let d = 1; d <= lastDate; d++) grid.appendChild(createDayEl(d, false, `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`));
+            const remaining = 42 - (grid.children.length - 7);
+            for(let k = 1; k <= remaining; k++) grid.appendChild(createDayEl(k, true));
+
+            card.appendChild(grid);
+            container.appendChild(card);
+        }
+
+        projects.forEach(p => {
+            const start = new Date(p.start), end = new Date(p.end);
+            for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+                const ds = d.toISOString().split('T')[0];
+                const zone = document.getElementById(`events-${ds}`);
+                if (zone) {
+                    const bar = document.createElement('div');
+                    bar.className = 'task-bar'; bar.style.background = p.color; bar.style.color = p.textColor || '#fff';
+                    bar.innerText = p.title; bar.onclick = (e) => { e.stopPropagation(); editProject(p.id); };
+                    zone.appendChild(bar);
+                }
+            }
+        });
+
+        // 更新手機版編輯按鈕顯示狀態
+        const editBtn = document.getElementById('mobileEditBtn');
+        if (window.innerWidth <= 768 && selectedDate) {
+            editBtn.style.display = 'block';
+        } else {
+            editBtn.style.display = 'none';
+        }
+    }
+
+    function createDayEl(num, isOther, dateStr = null) {
+        const el = document.createElement('div'); el.className = 'day' + (isOther ? ' other-month' : '');
+        if (!isOther && dateStr) {
+            const conf = daySettings[dateStr] || {};
+            if(selectedDate === dateStr) el.classList.add('focused-cell');
+            el.style.backgroundColor = conf.cellBg || '#ffffff';
+            
+            const noteHtml = conf.note ? `<div class="day-note-box" style="background:${conf.noteBg || '#000'}; color:${conf.noteColor || '#fff'};">${conf.note}</div><div class="note-dot"></div>` : '';
+            el.innerHTML = `<div class="day-number">${num}</div><div class="day-events-zone" id="events-${dateStr}"></div>${noteHtml}`;
+            
+            el.onclick = () => { 
+                selectedDate = dateStr; 
+                renderCalendar(); 
+            };
+            el.ondblclick = () => openDayModal(dateStr);
+        } else { el.innerHTML = `<div class="day-number">${num}</div>`; }
+        return el;
+    }
+
+    function handleMobileEdit() { if(selectedDate) openDayModal(selectedDate); }
+
+    function openDayModal(ds) {
+        selectedDate = ds; const conf = daySettings[ds] || {};
+        document.getElementById('displayDate').innerText = "日期：" + ds;
+        document.getElementById('dayNoteText').value = conf.note || "";
+        document.getElementById('overlay').style.display = 'block'; 
+        document.getElementById('dayModal').style.display = 'block';
+    }
+
+    function saveDayNote() { 
+        if(!daySettings[selectedDate]) daySettings[selectedDate] = {}; 
+        daySettings[selectedDate].note = document.getElementById('dayNoteText').value; 
+        syncToCloud(); closeAllModals(); 
+    }
+
+    function openProjectModal() { 
+        document.getElementById('editProjectId').value = ''; 
+        document.getElementById('pTitle').value = ''; 
+        document.getElementById('delBtn').style.display = 'none'; 
+        document.getElementById('overlay').style.display='block'; 
+        document.getElementById('projectModal').style.display='block'; 
+    }
+
+    function editProject(id) { 
+        const p = projects.find(x => x.id == id); 
+        document.getElementById('editProjectId').value = p.id; 
+        document.getElementById('pTitle').value = p.title; 
+        document.getElementById('pStart').value = p.start; 
+        document.getElementById('pEnd').value = p.end; 
+        document.getElementById('delBtn').style.display = 'block'; 
+        document.getElementById('overlay').style.display = 'block'; 
+        document.getElementById('projectModal').style.display = 'block'; 
+    }
+
+    function saveProject() {
+        const id = document.getElementById('editProjectId').value;
+        const p = { 
+            id: id ? parseInt(id) : Date.now(), 
+            title: document.getElementById('pTitle').value, 
+            start: document.getElementById('pStart').value, 
+            end: document.getElementById('pEnd').value, 
+            color: '#2563eb' 
+        };
+        if(id) projects[projects.findIndex(x => x.id == id)] = p; else projects.push(p);
+        syncToCloud(); closeAllModals();
+    }
+
+    function deleteProject() { 
+        projects = projects.filter(x => x.id != document.getElementById('editProjectId').value); 
+        syncToCloud(); closeAllModals(); 
+    }
+
+    function closeAllModals() { document.querySelectorAll('.modal, .overlay').forEach(el => el.style.display='none'); }
+    function moveMonth(v) { currentMonth += v; if(currentMonth>11){currentMonth=0;currentYear++;} if(currentMonth<0){currentMonth=11;currentYear--;} renderCalendar(); }
+    function changeYear(v) { currentYear += v; renderCalendar(); }
+    function resetDaySettings() { if(confirm("清空？")) { delete daySettings[selectedDate]; syncToCloud(); closeAllModals(); } }
+
+    window.onresize = renderCalendar;
+    renderCalendar();
+</script>
+</body>
+</html><!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>OK Promotion Calendar - Pro Mobile</title>
+    
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-database-compat.js"></script>
+
+    <style>
+        :root {
+            --primary-color: #0f172a;
+            --bg-color: #f8fafc;
+            --border-color: #e2e8f0;
+            --day-width: 180px; 
+            --day-height: 200px;
+            --yahei: "Segoe UI", "Microsoft YaHei", sans-serif;
+            --focus-blue: #2563eb;
+            --sync-green: #10b981;
+        }
+
+        body { font-family: var(--yahei); background-color: var(--bg-color); margin: 0; padding: 20px; color: #1e293b; }
+        
+        /* 同步狀態 */
+        .sync-wrapper {
+            position: fixed; top: 15px; right: 15px; 
+            display: flex; align-items: center; gap: 8px;
+            background: white; padding: 4px 12px; border-radius: 50px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1); z-index: 1000;
+        }
+        .sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sync-green); }
+        .sync-status-text { font-size: 10px; font-weight: 800; color: #64748b; }
+        .breathing { animation: breathe 1.5s infinite ease-in-out; }
+        @keyframes breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.3); opacity: 0.5; } }
+
+        /* Header */
+        header { display: flex; flex-direction: column; align-items: center; margin-bottom: 25px; }
+        .editable-title { font-size: 1.6rem; font-weight: 800; border-bottom: 3px solid #000; padding: 5px 10px; margin-bottom: 10px; outline: none; text-align: center; }
+        .nav-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 15px; background: white; padding: 6px 15px; border-radius: 50px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        .nav-btn { background: #fff; border: 1px solid #e2e8f0; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-weight: bold; }
+        .current-view-label { font-weight: 800; font-size: 0.95rem; min-width: 220px; text-align: center; }
+        .desktop-add-btn { padding: 10px 25px; background: #000; color: white; border: none; border-radius: 50px; cursor: pointer; font-weight: 800; }
+
+        /* 日曆結構 */
+        .calendar-wrapper { display: flex; gap: 40px; justify-content: center; }
+        .month-card { background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: 1px solid var(--border-color); }
+        .month-name { font-size: 1.2rem; font-weight: 900; padding: 12px 20px; border-bottom: 1px solid var(--border-color); background: #fff; }
+        .days-grid { display: grid; grid-template-columns: repeat(7, var(--day-width)); }
+        .day-label { font-weight: 900; font-size: 0.8rem; padding: 8px 0; text-align: center; border-bottom: 1px solid var(--border-color); background: #fdfdfd; }
+        
+        .day { 
+            width: var(--day-width); height: var(--day-height); position: relative; 
+            border-right: 1px solid var(--border-color); border-bottom: 1px solid var(--border-color); 
+            background-color: #fff; display: flex; flex-direction: column; box-sizing: border-box; transition: background 0.2s;
+        }
+        .day:nth-child(7n) { border-right: none; }
+        .other-month { background-color: #f9fafb !important; color: #cbd5e1 !important; }
+        .day.focused-cell { box-shadow: inset 0 0 0 3px var(--focus-blue); z-index: 10; background-color: #f0f9ff !important; }
+        .day-number { padding: 6px 10px; text-align: right; font-weight: 700; font-size: 0.9rem; z-index: 2; }
+        
+        /* 備註與進度條 */
+        .day-note-box { 
+            position: absolute; bottom: 6px; left: 6px; right: 6px; 
+            min-height: 30px; max-height: 80px; padding: 4px 8px; 
+            font-size: 11px; font-weight: 700; border-radius: 4px; 
+            z-index: 20; overflow-y: auto; white-space: pre-wrap; line-height: 1.3; cursor: grab;
+        }
+        .day-events-zone { flex-grow: 1; display: flex; flex-direction: column; gap: 2px; padding: 0 2px; z-index: 5; }
+        .task-bar { height: 18px; line-height: 18px; font-size: 10px; font-weight: 800; text-align: center; border-radius: 3px; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 5px; }
+
+        /* 備註提示點 (僅手機端顯示) */
+        .note-dot { display: none; width: 6px; height: 6px; border-radius: 50%; position: absolute; bottom: 5px; right: 5px; background: var(--focus-blue); }
+
+        /* 懸浮按鈕 (手機端) */
+        .fab { display: none; position: fixed; bottom: 25px; right: 25px; width: 56px; height: 56px; border-radius: 50%; background: #000; color: #fff; border: none; box-shadow: 0 4px 15px rgba(0,0,0,0.3); z-index: 1000; font-size: 24px; align-items: center; justify-content: center; cursor: pointer; }
+        .mobile-edit-btn { display: none; position: fixed; bottom: 95px; right: 25px; background: var(--focus-blue); color: #fff; padding: 10px 20px; border-radius: 50px; z-index: 1000; font-weight: 800; font-size: 14px; box-shadow: 0 4px 10px rgba(0,0,0,0.2); border: none; }
+
+        /* 手機版適配 (RWD) */
+        @media (max-width: 768px) {
+            body { padding: 10px; padding-bottom: 100px; }
+            .desktop-add-btn { display: none; }
+            .fab { display: flex; }
+            .calendar-wrapper { flex-direction: column; gap: 20px; align-items: center; }
+            .days-grid { grid-template-columns: repeat(7, 13vw); } /* 寬度自動適配螢幕 */
+            .day { width: 13vw; height: 80px; } /* Scheme B: 較矮的格子 */
+            .day-number { font-size: 0.75rem; padding: 4px; }
+            .day-note-box { display: none; } /* 手機端隱藏詳細備註框 */
+            .note-dot { display: block; } /* 顯示提示點 */
+            .task-bar { height: 6px; font-size: 0; margin-bottom: 1px; border-radius: 1px; } /* 顯示為色塊，隱藏文字以維持整潔 */
+            .month-card { width: 95vw; }
+            .nav-controls { width: 90%; justify-content: space-between; }
+            .current-view-label { font-size: 0.8rem; min-width: 160px; }
+            .modal { width: 90% !important; left: 5% !important; transform: translate(0, -50%) !important; }
+        }
+
+        /* Modal */
+        .overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.3); backdrop-filter: blur(2px); z-index: 2000; }
+        .modal { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; padding: 20px; border-radius: 16px; z-index: 2001; width: 450px; box-shadow: 0 25px 50px rgba(0,0,0,0.2); }
+        .section-title { font-weight: 800; font-size: 11px; color: #64748b; margin-bottom: 5px; display: block; }
+    </style>
+</head>
+<body>
+
+<div class="sync-wrapper">
+    <div class="sync-dot" id="syncDot"></div>
+    <div class="sync-status-text" id="syncText">已就緒</div>
+</div>
+
+<header>
+    <h1 class="editable-title" id="mainTitle" contenteditable="true" onblur="syncToCloud()">OK Promotion Calendar</h1>
+    <div class="nav-controls">
+        <button class="nav-btn" onclick="changeYear(-1)">«</button>
+        <button class="nav-btn" onclick="moveMonth(-1)">‹</button>
+        <div class="current-view-label" id="viewLabel"></div>
+        <button class="nav-btn" onclick="moveMonth(1)">›</button>
+        <button class="nav-btn" onclick="changeYear(1)">»</button>
+    </div>
+    <button class="desktop-add-btn" onclick="openProjectModal()">+ 新增項目</button>
+</header>
+
+<div class="calendar-wrapper" id="calendarContainer"></div>
+
+<button class="fab" onclick="openProjectModal()">+</button>
+<button class="mobile-edit-btn" id="mobileEditBtn" onclick="handleMobileEdit()">📝 編輯日期</button>
+
+<div class="overlay" id="overlay" onclick="closeAllModals()"></div>
+
+<div class="modal" id="dayModal">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <h3 id="displayDate" style="margin:0; font-size: 1rem;">編輯格子</h3>
+        <button style="color:#ef4444; background:none; border:none; cursor:pointer; font-weight:bold;" onclick="resetDaySettings()">🗑️ 重置</button>
+    </div>
+    <textarea id="dayNoteText" rows="4" style="width:100%; border:1px solid #e2e8f0; border-radius:8px; padding:10px; box-sizing:border-box; font-size: 14px;" placeholder="輸入備註..."></textarea>
+    <div style="display:flex; gap:10px; margin-top:20px;">
+        <button onclick="closeAllModals()" style="flex:1; padding:12px; border-radius:8px; border:1px solid #ddd; cursor:pointer;">取消</button>
+        <button onclick="saveDayNote()" style="flex:1; padding:12px; border-radius:8px; border:none; background:#000; color:#fff; cursor:pointer; font-weight:bold;">儲存</button>
+    </div>
+</div>
+
+<div class="modal" id="projectModal">
+    <h3 style="margin:0 0 15px 0;">項目設定</h3>
+    <input type="hidden" id="editProjectId">
+    <div style="margin-bottom:12px;"><label class="section-title">活動名稱</label><input type="text" id="pTitle" style="width:100%; padding:10px; border:1px solid #ddd; border-radius:6px;"></div>
+    <div style="margin-bottom:12px;"><label class="section-title">日期範圍</label><div style="display:flex; gap:5px;"><input type="date" id="pStart" style="flex:1; padding:8px;"><input type="date" id="pEnd" style="flex:1; padding:8px;"></div></div>
+    <div style="display:flex; gap:10px; margin-top:15px;">
+        <button onclick="saveProject()" style="flex:1; padding:12px; background:#000; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:bold;">儲存</button>
+        <button id="delBtn" onclick="deleteProject()" style="padding:12px; background:#fee2e2; color:#ef4444; border:none; border-radius:8px; cursor:pointer; font-weight:bold;">刪除</button>
+    </div>
+</div>
+
+<script>
+    // Firebase 配置 (同前)
+    const firebaseConfig = {
+        apiKey: "AIzaSyCE9vet70gwa-2gATtNa_lAuWmrfrP2pUw",
+        authDomain: "ok-calendar-88b0e.firebaseapp.com",
+        databaseURL: "https://ok-calendar-88b0e-default-rtdb.firebaseio.com",
+        projectId: "ok-calendar-88b0e",
+        storageBucket: "ok-calendar-88b0e.firebasestorage.app",
+        messagingSenderId: "640147572574",
+        appId: "1:640147572574:web:42e0ee2d2e881b40bab1cf"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    let currentYear = new Date().getFullYear(), currentMonth = new Date().getMonth(); 
+    let projects = [], daySettings = {}, selectedDate = null;
+
+    db.ref('calendarData').on('value', (s) => {
+        const d = s.val();
+        if (d) {
+            projects = d.projects || [];
+            daySettings = d.daySettings || {};
+            if(d.title) document.getElementById('mainTitle').innerText = d.title;
+            renderCalendar();
+            setSyncStatus('idle');
+        }
+    });
+
+    function setSyncStatus(status) {
+        const dot = document.getElementById('syncDot');
+        const text = document.getElementById('syncText');
+        if (status === 'syncing') { dot.style.background = '#3b82f6'; dot.classList.add('breathing'); text.innerText = '同步中'; } 
+        else { dot.style.background = '#10b981'; dot.classList.remove('breathing'); text.innerText = '已同步'; }
+    }
+
+    function syncToCloud() {
+        setSyncStatus('syncing');
+        db.ref('calendarData').update({ projects, daySettings, title: document.getElementById('mainTitle').innerText }).then(() => setSyncStatus('idle'));
+    }
+
+    function renderCalendar() {
+        const container = document.getElementById('calendarContainer');
+        container.innerHTML = '';
+        const mNames = ["01月", "02月", "03月", "04月", "05月", "06月", "07月", "08月", "09月", "10月", "11月", "12月"];
+        
+        let startM = currentMonth, startY = currentYear;
+        let endM = currentMonth + 1, endY = currentYear;
+        if(endM > 11) { endM = 0; endY++; }
+        document.getElementById('viewLabel').innerText = `${startY}年 ${mNames[startM]} - ${endY}年 ${mNames[endM]}`;
+
+        for(let i=0; i<2; i++) {
+            let m = currentMonth + i, y = currentYear;
+            if(m > 11) { m -= 12; y++; }
+            const card = document.createElement('div'); card.className = 'month-card';
+            card.innerHTML = `<div class="month-name">${y}年 ${mNames[m]}</div>`;
+            const grid = document.createElement('div'); grid.className = 'days-grid';
+            ["日", "一", "二", "三", "四", "五", "六"].forEach(d => grid.innerHTML += `<div class="day-label">${d}</div>`);
+            
+            const firstDayIndex = new Date(y, m, 1).getDay();
+            const lastDate = new Date(y, m + 1, 0).getDate();
+            const prevMonthLastDate = new Date(y, m, 0).getDate();
+            
+            for(let j = firstDayIndex-1; j >= 0; j--) grid.appendChild(createDayEl(prevMonthLastDate-j, true));
+            for(let d = 1; d <= lastDate; d++) grid.appendChild(createDayEl(d, false, `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`));
+            const remaining = 42 - (grid.children.length - 7);
+            for(let k = 1; k <= remaining; k++) grid.appendChild(createDayEl(k, true));
+
+            card.appendChild(grid);
+            container.appendChild(card);
+        }
+
+        projects.forEach(p => {
+            const start = new Date(p.start), end = new Date(p.end);
+            for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+                const ds = d.toISOString().split('T')[0];
+                const zone = document.getElementById(`events-${ds}`);
+                if (zone) {
+                    const bar = document.createElement('div');
+                    bar.className = 'task-bar'; bar.style.background = p.color; bar.style.color = p.textColor || '#fff';
+                    bar.innerText = p.title; bar.onclick = (e) => { e.stopPropagation(); editProject(p.id); };
+                    zone.appendChild(bar);
+                }
+            }
+        });
+
+        // 更新手機版編輯按鈕顯示狀態
+        const editBtn = document.getElementById('mobileEditBtn');
+        if (window.innerWidth <= 768 && selectedDate) {
+            editBtn.style.display = 'block';
+        } else {
+            editBtn.style.display = 'none';
+        }
+    }
+
+    function createDayEl(num, isOther, dateStr = null) {
+        const el = document.createElement('div'); el.className = 'day' + (isOther ? ' other-month' : '');
+        if (!isOther && dateStr) {
+            const conf = daySettings[dateStr] || {};
+            if(selectedDate === dateStr) el.classList.add('focused-cell');
+            el.style.backgroundColor = conf.cellBg || '#ffffff';
+            
+            const noteHtml = conf.note ? `<div class="day-note-box" style="background:${conf.noteBg || '#000'}; color:${conf.noteColor || '#fff'};">${conf.note}</div><div class="note-dot"></div>` : '';
+            el.innerHTML = `<div class="day-number">${num}</div><div class="day-events-zone" id="events-${dateStr}"></div>${noteHtml}`;
+            
+            el.onclick = () => { 
+                selectedDate = dateStr; 
+                renderCalendar(); 
+            };
+            el.ondblclick = () => openDayModal(dateStr);
+        } else { el.innerHTML = `<div class="day-number">${num}</div>`; }
+        return el;
+    }
+
+    function handleMobileEdit() { if(selectedDate) openDayModal(selectedDate); }
+
+    function openDayModal(ds) {
+        selectedDate = ds; const conf = daySettings[ds] || {};
+        document.getElementById('displayDate').innerText = "日期：" + ds;
+        document.getElementById('dayNoteText').value = conf.note || "";
+        document.getElementById('overlay').style.display = 'block'; 
+        document.getElementById('dayModal').style.display = 'block';
+    }
+
+    function saveDayNote() { 
+        if(!daySettings[selectedDate]) daySettings[selectedDate] = {}; 
+        daySettings[selectedDate].note = document.getElementById('dayNoteText').value; 
+        syncToCloud(); closeAllModals(); 
+    }
+
+    function openProjectModal() { 
+        document.getElementById('editProjectId').value = ''; 
+        document.getElementById('pTitle').value = ''; 
+        document.getElementById('delBtn').style.display = 'none'; 
+        document.getElementById('overlay').style.display='block'; 
+        document.getElementById('projectModal').style.display='block'; 
+    }
+
+    function editProject(id) { 
+        const p = projects.find(x => x.id == id); 
+        document.getElementById('editProjectId').value = p.id; 
+        document.getElementById('pTitle').value = p.title; 
+        document.getElementById('pStart').value = p.start; 
+        document.getElementById('pEnd').value = p.end; 
+        document.getElementById('delBtn').style.display = 'block'; 
+        document.getElementById('overlay').style.display = 'block'; 
+        document.getElementById('projectModal').style.display = 'block'; 
+    }
+
+    function saveProject() {
+        const id = document.getElementById('editProjectId').value;
+        const p = { 
+            id: id ? parseInt(id) : Date.now(), 
+            title: document.getElementById('pTitle').value, 
+            start: document.getElementById('pStart').value, 
+            end: document.getElementById('pEnd').value, 
+            color: '#2563eb' 
+        };
+        if(id) projects[projects.findIndex(x => x.id == id)] = p; else projects.push(p);
+        syncToCloud(); closeAllModals();
+    }
+
+    function deleteProject() { 
+        projects = projects.filter(x => x.id != document.getElementById('editProjectId').value); 
+        syncToCloud(); closeAllModals(); 
+    }
+
+    function closeAllModals() { document.querySelectorAll('.modal, .overlay').forEach(el => el.style.display='none'); }
+    function moveMonth(v) { currentMonth += v; if(currentMonth>11){currentMonth=0;currentYear++;} if(currentMonth<0){currentMonth=11;currentYear--;} renderCalendar(); }
+    function changeYear(v) { currentYear += v; renderCalendar(); }
+    function resetDaySettings() { if(confirm("清空？")) { delete daySettings[selectedDate]; syncToCloud(); closeAllModals(); } }
+
+    window.onresize = renderCalendar;
+    renderCalendar();
+</script>
+</body>
+</html>
